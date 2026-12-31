@@ -6,6 +6,8 @@
     <title>AI Health Predictor - Neural Health AI</title>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
     <link rel="stylesheet" href="styles.css">
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 </head>
@@ -18,7 +20,7 @@
                 <div class="auth-header">
                     <div class="ai-logo">🧠 AI Health</div>
                     <h1>Neural Health Predictor</h1>
-                    <p>Advanced AI-powered health assessment with persistent login</p>
+                    <p>Advanced AI-powered health assessment with phone-verified signup</p>
                 </div>
 
                 <!-- Tabs -->
@@ -48,8 +50,8 @@
                         <input type="text" id="signupName" placeholder="Enter your name" required>
                     </div>
                     <div class="input-group">
-                        <label>Mobile Number (10 digits)</label>
-                        <input type="tel" id="signupMobile" placeholder="98xxxxxxxx" pattern="[0-9]{10}" required>
+                        <label>Mobile Number (India, 10 digits)</label>
+                        <input type="tel" id="signupMobile" placeholder="98xxxxxxxx" pattern="[0-9]{10}" inputmode="numeric" autocomplete="tel-national" required>
                     </div>
                     <div class="input-group">
                         <label>Email</label>
@@ -59,7 +61,13 @@
                         <label>Password</label>
                         <input type="password" id="signupPassword" placeholder="Create strong password" required>
                     </div>
-                    <button type="submit" class="auth-btn primary">✨ Create Account</button>
+                    <div id="signupOtpGroup" class="input-group hidden">
+                        <label for="signupOtp">SMS verification code</label>
+                        <input type="text" id="signupOtp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="Enter 6-digit code">
+                    </div>
+                    <div id="recaptcha-container"></div>
+                    <button id="sendSignupOtp" type="submit" class="auth-btn primary">📱 Send verification code</button>
+                    <button id="verifySignupOtp" type="button" class="auth-btn primary hidden">✨ Verify &amp; create account</button>
                 </form>
 
                 <div id="authMessage" class="auth-message"></div>

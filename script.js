@@ -17,8 +17,19 @@ document.addEventListener('DOMContentLoaded', function() {
     const historyList = document.getElementById('historyList');
     const signinForm = document.getElementById('signinForm');
     const signupForm = document.getElementById('signupForm');
+    const signupOtpGroup = document.getElementById('signupOtpGroup');
+    const signupOtp = document.getElementById('signupOtp');
+    const sendSignupOtpButton = document.getElementById('sendSignupOtp');
+    const verifySignupOtpButton = document.getElementById('verifySignupOtp');
     const authMessage = document.getElementById('authMessage');
     const tabBtns = document.querySelectorAll('.tab-btn');
+
+    const FIREBASE_CONFIG = {
+        apiKey: 'AIzaSyAEaHcBA7VLhzUNFbMBxyJbXNGPqAJZTw4',
+        authDomain: 'health-monitor-ac4ff.firebaseapp.com',
+        projectId: 'health-monitor-ac4ff',
+        appId: '1:634726874055:web:0e5c9f382b4027257c37e2'
+    };
 
     let currentUser = null;
     let users = JSON.parse(localStorage.getItem(USERS_KEY) || '[]');
@@ -26,6 +37,9 @@ document.addEventListener('DOMContentLoaded', function() {
     let symptomsMap = null;
     let selectedSymptoms = new Set();
     let allSymptoms = [];
+    let pendingSignup = null;
+    let confirmationResult = null;
+    let recaptchaVerifier = null;
 
     // EmailJS - Admin notifications (keys in code)
     const EMAILJS_PUBLIC = 'YOUR_PUBLIC_KEY';
@@ -87,33 +101,152 @@ document.addEventListener('DOMContentLoaded', function() {
     function isLoggedIn() {
         const token = localStorage.getItem(TOKEN_KEY);
         if (!token) return false;
-        const data = JSON.parse(token);
-        return data.userId && Date.now() - data.timestamp < 86400000; // 24h
+        try {
+            const data = JSON.parse(token);
+            if (!data.userId || Date.now() - data.timestamp >= 86400000) return false;
+            currentUser = users.find(user => user.id === data.userId) || null;
+            return currentUser !== null;
+        } catch (error) {
+            console.error('Could not restore the saved login', error);
+            localStorage.removeItem(TOKEN_KEY);
+            return false;
+        }
     }
 
-    async function signup(name, mobile, email, password) {
-        if (!/^[0-9]{10}$/.test(mobile)) return showMessage('Enter 10-digit mobile', 'error');
-        if (users.find(u => u.mobile === mobile)) return showMessage('Mobile exists', 'error');
-        if (users.find(u => u.email === email)) return showMessage('Email exists', 'error');
+    function getFirebaseAuth() {
+        const configIsSet = Object.values(FIREBASE_CONFIG).every(value =>
+            value && !value.startsWith('YOUR_')
+        );
+        if (!configIsSet) {
+            throw new Error('Configure the Firebase web app settings in script.js before using phone verification.');
+        }
+        if (!window.firebase?.auth) {
+            throw new Error('Firebase Authentication failed to load. Check your connection and reload the page.');
+        }
 
-        const newUser = {
-            id: Date.now().toString(),
-            name, mobile, email,
-            passwordHash: hash(password),
-            predictions: [],
-            created: new Date().toLocaleString()
+        const appInstance = window.firebase.apps.length
+            ? window.firebase.app()
+            : window.firebase.initializeApp(FIREBASE_CONFIG);
+        return appInstance.auth();
+    }
+
+    function clearRecaptchaVerifier() {
+        if (recaptchaVerifier) {
+            recaptchaVerifier.clear();
+            recaptchaVerifier = null;
+        }
+    }
+
+    function showOtpError(error, action) {
+        console.error(`Firebase OTP ${action} failed`, error);
+        const messages = {
+            'auth/invalid-phone-number': 'Enter a valid 10-digit Indian mobile number.',
+            'auth/too-many-requests': 'Too many attempts. Wait a while before requesting another code.',
+            'auth/captcha-check-failed': 'reCAPTCHA verification failed. Please try again.',
+            'auth/invalid-verification-code': 'That code is incorrect. Check the SMS and try again.',
+            'auth/code-expired': 'That code has expired. Request a new verification code.',
+            'auth/network-request-failed': 'Network error. Check your connection and try again.'
+        };
+        showMessage(messages[error.code] || `Could not ${action}. ${error.message || 'Please try again.'}`, 'error');
+    }
+
+    function setSignupDetailsDisabled(disabled) {
+        ['signupName', 'signupMobile', 'signupEmail', 'signupPassword'].forEach(id => {
+            document.getElementById(id).disabled = disabled;
+        });
+    }
+
+    async function sendSignupOtp() {
+        const details = pendingSignup || {
+            name: signupForm.signupName.value.trim(),
+            mobile: signupForm.signupMobile.value.trim(),
+            email: signupForm.signupEmail.value.trim(),
+            password: signupForm.signupPassword.value
         };
 
-        users.push(newUser);
-        saveUsers();
-        downloadUsers();
+        if (!/^[0-9]{10}$/.test(details.mobile)) {
+            showMessage('Enter a 10-digit Indian mobile number', 'error');
+            return;
+        }
+        if (!pendingSignup && users.find(u => u.mobile === details.mobile)) {
+            showMessage('Mobile exists', 'error');
+            return;
+        }
+        if (!pendingSignup && users.find(u => u.email === details.email)) {
+            showMessage('Email exists', 'error');
+            return;
+        }
 
-        // Auto login
-        currentUser = newUser;
-        localStorage.setItem(TOKEN_KEY, JSON.stringify({userId: newUser.id, timestamp: Date.now()}));
-        showApp();
-        showMessage('Account created & saved to Desktop!', 'success');
-        return true;
+        try {
+            const auth = getFirebaseAuth();
+            clearRecaptchaVerifier();
+            recaptchaVerifier = new window.firebase.auth.RecaptchaVerifier('recaptcha-container', {
+                size: 'invisible'
+            });
+            confirmationResult = await auth.signInWithPhoneNumber(`+91${details.mobile}`, recaptchaVerifier);
+            pendingSignup = details;
+            signupOtpGroup.classList.remove('hidden');
+            sendSignupOtpButton.textContent = '↻ Resend verification code';
+            verifySignupOtpButton.classList.remove('hidden');
+            setSignupDetailsDisabled(true);
+            showMessage('Verification code sent by SMS.', 'success');
+        } catch (error) {
+            clearRecaptchaVerifier();
+            showOtpError(error, 'send the verification code');
+        }
+    }
+
+    async function verifySignupOtp() {
+        const code = signupOtp.value.trim();
+        if (!/^[0-9]{6}$/.test(code)) {
+            showMessage('Enter the 6-digit verification code', 'error');
+            return;
+        }
+        if (!confirmationResult || !pendingSignup) {
+            showMessage('Request a verification code first', 'error');
+            return;
+        }
+
+        try {
+            const credential = await confirmationResult.confirm(code);
+            const expectedPhone = `+91${pendingSignup.mobile}`;
+            if (credential.user.phoneNumber !== expectedPhone) {
+                throw new Error('The verified phone number does not match the signup number.');
+            }
+
+            const newUser = {
+                id: credential.user.uid,
+                name: pendingSignup.name,
+                mobile: pendingSignup.mobile,
+                email: pendingSignup.email,
+                passwordHash: hash(pendingSignup.password),
+                phoneVerified: true,
+                predictions: [],
+                created: new Date().toLocaleString()
+            };
+            users.push(newUser);
+            saveUsers();
+            downloadUsers();
+
+            currentUser = newUser;
+            localStorage.setItem(TOKEN_KEY, JSON.stringify({userId: newUser.id, timestamp: Date.now()}));
+            resetSignupOtp();
+            showApp();
+            showMessage('Phone verified. Account created successfully!', 'success');
+        } catch (error) {
+            showOtpError(error, 'verify the code');
+        }
+    }
+
+    function resetSignupOtp() {
+        confirmationResult = null;
+        pendingSignup = null;
+        signupOtp.value = '';
+        signupOtpGroup.classList.add('hidden');
+        verifySignupOtpButton.classList.add('hidden');
+        sendSignupOtpButton.textContent = '📱 Send verification code';
+        setSignupDetailsDisabled(false);
+        clearRecaptchaVerifier();
     }
 
     function signin(identifier, password) {
@@ -234,8 +367,9 @@ document.addEventListener('DOMContentLoaded', function() {
 
     signupForm.onsubmit = e => {
         e.preventDefault();
-        signup(signupForm.signupName.value, signupForm.signupMobile.value, signupForm.signupEmail.value, signupForm.signupPassword.value);
+        sendSignupOtp();
     };
+    verifySignupOtpButton.onclick = verifySignupOtp;
 
     logoutBtn.onclick = logout;
 
